@@ -149,6 +149,30 @@ Reuse MiniApp package validation, guest identity, grants, storage, network polic
 
 Support standard MCP Apps separately from host-specific extensions. Map Antigravity entrypoints and host actions only where semantics are supported; report unsupported actions. CLI availability does not imply UI availability. View teardown cancels view-owned calls, not independently owned background work. Persistent drafts must not depend solely on a best-effort close notification.
 
+#### Unified portable package format (Agent Plugins v1.0.0) and MiniApp packaging alignment
+
+External installable plugin packages adopt the [Agent Plugins v1.0.0](https://agent-plugins.org/specification) directory format as the single portable packaging shell while retaining Cherry's internal runtime foundation (`packages/plugin-sdk`, `PluginRegistryService`, `PluginStorageService`, and `@cherrystudio/sandbox`):
+
+```text
+my-plugin/
+├── plugin.json
+├── skills/
+│   └── <skill-name>/
+│       └── SKILL.md
+├── mcp.json
+└── com.cherryai.studio/
+    ├── manifest.json
+    ├── web/index.html
+    └── server/index.mjs
+```
+
+- **Portable core projection and failure isolation**: `skills/` and `mcp.json` project into Cherry's existing Skills and MCP runtimes tagged with `sourcePluginId` so enabling, disabling, clearing data, or uninstalling a plugin in `Settings > Plugins` reclaims its contributed Skills and MCP servers atomically. `${PLUGIN_DATA}` maps to `feature.plugins.data/<pluginId>` (distinct from disposable `feature.plugins.cache/<pluginId>` and never-auto-purged `feature.plugins.user_assets/<pluginId>`). Path containment is enforced against the package root, and individual skill or MCP failures degrade locally without invalidating sibling components.
+- **Multi-harness ingestion order**: the package loader recognizes (1) root `plugin.json` (`agent-plugins.org` v1.0.0, covering Antigravity, OpenAI/Codex, Cursor, VS Code, GitHub Copilot, Kiro, and other conformant clients — winning when both layouts coexist), (2) `.claude-plugin/plugin.json` / `.workbuddy-plugin/plugin.json` via a thin adapter projecting `skills/` and `.mcp.json` while reporting and skipping unsupported client-private hooks/LSP, and (3) legacy root `manifest.json` (when no `plugin.json` exists) for existing `.miniapp` packages.
+- **Disjoint metadata between `plugin.json` and `com.cherryai.studio/manifest.json`**: Cherry uses the file-only reverse-domain extension (`com.cherryai.studio/manifest.json`) rather than a root sibling `manifest.json` or inline `extensions["com.cherryai.studio"]` blocks, with non-overlapping field ownership:
+  - Root `plugin.json` solely owns portable identity and metadata (`$schema`, `name`, `version`, single-language `description`, `author`, `homepage`, `repository`, `license`, `keywords`). `com.cherryai.studio/manifest.json` MUST NOT redeclare `name` or `version`.
+  - `com.cherryai.studio/manifest.json` solely owns Cherry runtime, UI, and security metadata: reverse-DNS `id` (required for `<webview>` origin isolation and reusing MiniApp's ID/reserved-name checks; pure portable packages without it derive a source-scoped host ID), localized `displayName` and optional localized `description`, `icon` (`{ path, sha256 }`), `releaseNotes`, `update` (`{ url, urlCn? }`), `permissions`, `optionalPermissions`, `network`, `activationEvents`, `entry`, `views`, `contributes`, and `requiresContracts`. When `update.url` is present, root `plugin.json`'s `version` MUST be valid SemVer. Both files are hashed together between consent preview and install.
+- **Deferred MiniApp migration**: MiniApps remain frontend views running in isolated Electron `<webview>` partitions (they do not move into backend `@cherrystudio/sandbox` processes). Migrating `.miniapp` packaging from standalone root `manifest.json` into `plugin.json` + `com.cherryai.studio/manifest.json` (`views`) is deferred; the legacy root `manifest.json` compatibility branch will continue preserving installed MiniApp identities, storage, and granted leaf permissions.
+
 ### 5. Execution, sandboxing and Electron IPC
 
 Trusted built-in implementations may execute in-process. Trust comes from host-controlled distribution policy, never a manifest boolean. Execution cost scales by policy tier (`O(k)` OS processes, typically `k = 1` for ordinary usage) instead of spawning one OS process per installed plugin (`O(n)`):

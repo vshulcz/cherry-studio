@@ -149,6 +149,30 @@ UI 容器声明每个 slot 的 ID、接受的贡献形状、作用域、顺序�
 
 标准 MCP Apps 与宿主专有扩展分开支持。仅在语义受支持时映射 Antigravity entrypoint 和宿主操作，并报告不支持的操作。CLI 可用不代表 UI 可用。视图销毁取消视图拥有的调用，不取消独立拥有的后台工作。持久草稿不能只依赖尽力而为的关闭通知。
 
+#### 统一可移植包格式（Agent Plugins v1.0.0）与 MiniApp 打包对齐
+
+外部可安装插件包统一采用 [Agent Plugins v1.0.0](https://agent-plugins.org/specification) 目录规范作为唯一可移植外壳，同时保留 Cherry 内部插件运行时底座（`packages/plugin-sdk`、`PluginRegistryService`、`PluginStorageService` 与 `@cherrystudio/sandbox`）：
+
+```text
+my-plugin/
+├── plugin.json
+├── skills/
+│   └── <skill-name>/
+│       └── SKILL.md
+├── mcp.json
+└── com.cherryai.studio/
+    ├── manifest.json
+    ├── web/index.html
+    └── server/index.mjs
+```
+
+- **标准子集投影与故障隔离**：包内的 `skills/` 与 `mcp.json` 分别投影注册到 Cherry 现有的 Skills 与 MCP 运行时，并标记 `sourcePluginId`，使 `Settings > Plugins` 中的启用、禁用、清除数据和卸载能够原子回收其贡献的 Skills 与 MCP Server。`${PLUGIN_DATA}` 映射到 `feature.plugins.data/<pluginId>`（与可随清缓存清理的 `feature.plugins.cache/<pluginId>` 及永不自动清理的 `feature.plugins.user_assets/<pluginId>` 严格区分）。所有包内路径均校验不逃逸包根目录，单个 skill 或 MCP 失败局部降级且不影响同包其他组件。
+- **多生态入口探测顺序**：加载器按固定优先级识别包格式：（1）根目录 `plugin.json`（`agent-plugins.org` v1.0.0，原生覆盖 Antigravity、OpenAI/Codex、Cursor、VS Code、GitHub Copilot、Kiro 等兼容客户端；与旧格式并存时以此为准），（2）`.claude-plugin/plugin.json` 或 `.workbuddy-plugin/plugin.json`（通过薄适配层将 `skills/` 与 `.mcp.json` 投影到同一内部链路，对不支持的客户端私有 hooks/LSP 跳过并上报诊断），（3）仅有根目录 `manifest.json`（无 `plugin.json`）时路由至历史 `.miniapp` 兼容分支。
+- **`plugin.json` 与 `com.cherryai.studio/manifest.json` 元数据互斥**：Cherry 采用反向域名目录内的纯文件扩展（`com.cherryai.studio/manifest.json`），不使用与 `plugin.json` 平级的根 `manifest.json`，也不在 `plugin.json` 的 `extensions["com.cherryai.studio"]` 内双轨支持内联写法，字段归属严格正交：
+  - 根 `plugin.json` 独占便携身份与公共元数据（`$schema`、`name`、`version`、单语言 `description`、`author`、`homepage`、`repository`、`license`、`keywords`）；`com.cherryai.studio/manifest.json` 禁止重复声明 `name` 或 `version`。
+  - `com.cherryai.studio/manifest.json` 独占 Cherry 运行时、UI 与安全元数据：反向域名 `id`（用于 `<webview>` Origin 隔离，复用 MiniApp 的 ID 与保留名校验；无扩展文件的纯便携包由宿主按来源派生命名空间 ID）、多语言 `displayName` 与可选多语言 `description`、`icon`（`{ path, sha256 }`）、`releaseNotes`、`update`（`{ url, urlCn? }`）、`permissions`、`optionalPermissions`、`network`、`activationEvents`、`entry`、`views`、`contributes` 与 `requiresContracts`。声明 `update.url` 时要求根 `plugin.json` 的 `version` 为合法 SemVer；安装前预览与落盘校验同时锁定两份文件摘要。
+- **MiniApp 延后迁移备忘**：MiniApp 始终属于运行在独立 Electron `<webview>` 分区中的前端视图，不迁入后端 `@cherrystudio/sandbox` 进程。将 `.miniapp` 包格式从独立根 `manifest.json` 升级为 `plugin.json` + `com.cherryai.studio/manifest.json`（`views` 贡献）的工作延后实施，期间通过历史根 `manifest.json` 兼容分支保留既有 MiniApp 身份、存储与已授予叶子权限。
+
 ### 5. 执行、沙盒与 Electron IPC
 
 可信内置实现可以同进程执行。信任来自宿主控制的分发策略，不来自 manifest 布尔值。执行开销按策略层级扩展（`O(k)` 个 OS 进程，常规使用 `k = 1`），而非按已装插件数量线性起进程（`O(n)`）：
